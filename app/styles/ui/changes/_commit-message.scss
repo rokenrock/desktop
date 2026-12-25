@@ -194,6 +194,16 @@
   // When we have an action bar we steal most of that
   // space from the description field and a little from the
   // changes list
+  // A height the user dragged the description to. min-height still wins
+  // below the minimum, and the min() keeps a stored value from overflowing a
+  // window that has since been made shorter.
+  &.with-custom-description-height
+    .description-focus-container
+    .description-field
+    textarea {
+    height: min(var(--commit-description-height), calc(100vh - 350px));
+  }
+
   &.with-action-bar {
     .description-field textarea {
       min-height: 80px;
@@ -208,6 +218,7 @@
   }
 
   .description-focus-container {
+    position: relative;
     border: var(--contrast-border);
     border-radius: var(--border-radius);
     background: var(--background-color);
@@ -247,6 +258,29 @@
         outline: 0;
         border: none;
         box-shadow: none;
+      }
+    }
+
+    // A thin grab strip along the top edge of the description. The commit box
+    // is anchored to the bottom of the sidebar, so dragging this up makes the
+    // description (and the box) taller.
+    .description-resize-handle {
+      position: absolute;
+      top: -3px;
+      left: 0;
+      right: 0;
+      height: 7px;
+      z-index: 1;
+      cursor: ns-resize;
+      // Don't let the browser start a text selection or scroll gesture.
+      touch-action: none;
+      user-select: none;
+
+      &:hover,
+      &:focus-visible {
+        background: var(--focus-color);
+        opacity: 0.5;
+        outline: none;
       }
     }
 
@@ -472,4 +506,11 @@
   100% {
     transform: none;
   }
+}
+
+// Keeps the resize cursor everywhere while the description handle is dragged.
+body.resizing-commit-description,
+body.resizing-commit-description * {
+  cursor: ns-resize !important;
+  user-select: none !important;
 }

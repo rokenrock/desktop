@@ -317,6 +317,12 @@ interface ICommitMessageState {
    */
   readonly descriptionObscured: boolean
 
+  /**
+   * The height (in px) the user has dragged the description box to, or null
+   * to use the default height.
+   */
+  readonly descriptionHeight: number | null
+
   readonly isCommittingStatusMessage: string
 
   readonly repoRulesEnabled: boolean
@@ -365,6 +371,46 @@ function findCoAuthorAutoCompleteProvider(
   return null
 }
 
+const DescriptionHeightStorageKey = 'commit-description-height'
+const MinDescriptionHeight = 80
+/**
+ * The commit box is anchored to the bottom of the sidebar, so growing the
+ * description pushes the changes list up. Reserve room for the app toolbar,
+ * the sidebar header, a usable changes list and the rest of this component.
+ */
+const ReservedHeightAroundDescription = 350
+const DescriptionKeyboardStep = 10
+
+const getMaxDescriptionHeight = () =>
+  Math.max(
+    MinDescriptionHeight,
+    window.innerHeight - ReservedHeightAroundDescription
+  )
+
+const clampDescriptionHeight = (height: number) =>
+  Math.min(getMaxDescriptionHeight(), Math.max(MinDescriptionHeight, height))
+
+function loadDescriptionHeight(): number | null {
+  try {
+    const value = Number(localStorage.getItem(DescriptionHeightStorageKey))
+    return Number.isFinite(value) && value > 0
+      ? clampDescriptionHeight(value)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function saveDescriptionHeight(height: number | null) {
+  try {
+    if (height === null) {
+      localStorage.removeItem(DescriptionHeightStorageKey)
+    } else {
+      localStorage.setItem(DescriptionHeightStorageKey, String(height))
+    }
+  } catch {}
+}
+
 export class CommitMessage extends React.Component<
   ICommitMessageProps,
   ICommitMessageState
@@ -380,6 +426,10 @@ export class CommitMessage extends React.Component<
 
   private descriptionTextArea: HTMLTextAreaElement | null = null
   private descriptionTextAreaScrollDebounceId: number | null = null
+  private descriptionResizeDrag: {
+    readonly startY: number
+    readonly startHeight: number
+  } | null = null
 
   private coAuthorInputRef = React.createRef<AuthorInput>()
   private shouldRestoreCommitModeFocus = false
@@ -399,6 +449,7 @@ export class CommitMessage extends React.Component<
         props.autocompletionProviders
       ),
       descriptionObscured: false,
+      descriptionHeight: loadDescriptionHeight(),
       isCommittingStatusMessage: '',
       repoRulesEnabled: false,
       isRuleFailurePopoverOpen: false,
@@ -414,6 +465,7 @@ export class CommitMessage extends React.Component<
     const { props, state } = this
     props.onPersistCommitMessage?.(state.commitMessage)
     window.removeEventListener('keydown', this.onKeyDown)
+    this.stopDescriptionResize()
     this.onDescriptionTextAreaRef(null)
   }
 
@@ -1566,6 +1618,122 @@ export class CommitMessage extends React.Component<
     )
   }
 
+  private getCurrentDescriptionHeight() {
+    return (
+      this.state.descriptionHeight ??
+      this.descriptionTextArea?.offsetHeight ??
+      MinDescriptionHeight
+    )
+  }
+
+  private onDescriptionResizeMouseDown = (
+    event: React.MouseEvent<HTMLDivElement>
+  ) => {
+    if (event.button !== 0 || this.descriptionTextArea === null) {
+      return
+    }
+
+    event.preventDefault()
+    event.stopPropagation()
+
+    this.descriptionResizeDrag = {
+      startY: event.clientY,
+      startHeight: this.descriptionTextArea.offsetHeight,
+    }
+
+    document.addEventListener('mousemove', this.onDescriptionResizeMouseMove)
+    document.addEventListener('mouseup', this.onDescriptionResizeMouseUp)
+    document.body.classList.add('resizing-commit-description')
+  }
+
+  private onDescriptionResizeMouseMove = (event: MouseEvent) => {
+    const drag = this.descriptionResizeDrag
+    if (drag === null) {
+      return
+    }
+
+    // The commit box is anchored to the bottom of the sidebar, so the top
+    // edge of the description moves with the cursor: dragging up grows it.
+    this.setState({
+      descriptionHeight: clampDescriptionHeight(
+        drag.startHeight + (drag.startY - event.clientY)
+      ),
+    })
+  }
+
+  private onDescriptionResizeMouseUp = () => {
+    this.stopDescriptionResize()
+    saveDescriptionHeight(this.state.descriptionHeight)
+  }
+
+  private stopDescriptionResize() {
+    this.descriptionResizeDrag = null
+    document.removeEventListener('mousemove', this.onDescriptionResizeMouseMove)
+    document.removeEventListener('mouseup', this.onDescriptionResizeMouseUp)
+    document.body.classList.remove('resizing-commit-description')
+  }
+
+  private onDescriptionResizeKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>
+  ) => {
+    const delta =
+      event.key === 'ArrowUp'
+        ? DescriptionKeyboardStep
+        : event.key === 'ArrowDown'
+        ? -DescriptionKeyboardStep
+        : 0
+
+    if (delta === 0) {
+      return
+    }
+
+    event.preventDefault()
+    event.stopPropagation()
+
+    const descriptionHeight = clampDescriptionHeight(
+      this.getCurrentDescriptionHeight() + delta
+    )
+    saveDescriptionHeight(descriptionHeight)
+    this.setState({ descriptionHeight })
+  }
+
+  private onDescriptionResizeDoubleClick = (
+    event: React.MouseEvent<HTMLDivElement>
+  ) => {
+    event.stopPropagation()
+    saveDescriptionHeight(null)
+    this.setState({ descriptionHeight: null })
+  }
+
+  private stopPropagation = (event: React.SyntheticEvent) =>
+    event.stopPropagation()
+
+  private renderDescriptionResizeHandle() {
+    // The dialog variant isn't anchored to the bottom of anything, so
+    // "drag up to grow" wouldn't make sense there.
+    if (this.props.showInputLabels === true) {
+      return null
+    }
+
+    return (
+      <div
+        className="description-resize-handle"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize commit description. Use the up and down arrow keys, or double-click to reset."
+        aria-valuemin={MinDescriptionHeight}
+        aria-valuemax={getMaxDescriptionHeight()}
+        aria-valuenow={this.state.descriptionHeight ?? undefined}
+        tabIndex={0}
+        title="Drag to resize. Double-click to reset."
+        onMouseDown={this.onDescriptionResizeMouseDown}
+        onDoubleClick={this.onDescriptionResizeDoubleClick}
+        onKeyDown={this.onDescriptionResizeKeyDown}
+        onClick={this.stopPropagation}
+      />
+    )
+  }
+
   private onDescriptionFieldRef = (
     component: AutocompletingTextArea | null
   ) => {
@@ -2287,7 +2455,17 @@ export class CommitMessage extends React.Component<
       'with-action-bar': true,
       'with-co-authors': this.isCoAuthorInputVisible,
       'copilot-commit-mode': isCopilotCommitMode,
+      'with-custom-description-height':
+        this.state.descriptionHeight !== null &&
+        this.props.showInputLabels !== true,
     })
+
+    const wrapperStyle =
+      this.state.descriptionHeight !== null
+        ? ({
+            '--commit-description-height': `${this.state.descriptionHeight}px`,
+          } as React.CSSProperties)
+        : undefined
 
     const descriptionClassName = classNames('description-field', {
       'with-overflow': this.state.descriptionObscured,
@@ -2321,6 +2499,7 @@ export class CommitMessage extends React.Component<
         role="group"
         aria-label="Create commit"
         className={className}
+        style={wrapperStyle}
         onContextMenu={this.onContextMenu}
         ref={this.wrapperRef}
       >
@@ -2369,6 +2548,7 @@ export class CommitMessage extends React.Component<
               className="description-focus-container"
               onClick={this.onFocusContainerClick}
             >
+              {this.renderDescriptionResizeHandle()}
               <AutocompletingTextArea
                 inputId="commit-message-description"
                 className={descriptionClassName}
