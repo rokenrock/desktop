@@ -30,6 +30,9 @@ interface IRepositoryListItemContextMenuConfig {
   onShowWorktrees?: (repository: Repository) => void
   onChangeRepositoryAccount: (repository: Repository, login: string) => void
   onShowRepositorySettings: (repository: Repository) => void
+  /** Whether the repository is currently starred. */
+  isStarred?: boolean
+  onToggleStarred?: (repository: Repositoryish) => void
 }
 
 export const generateRepositoryListContextMenu = (
@@ -47,6 +50,7 @@ export const generateRepositoryListContextMenu = (
     : DefaultShellLabel
 
   const items: ReadonlyArray<IMenuItem> = [
+    ...buildStarMenuItems(config),
     ...buildAliasMenuItems(config),
     ...buildWorktreeMenuItems(config),
     ...buildAccountMenuItems(config),
@@ -88,6 +92,23 @@ export const generateRepositoryListContextMenu = (
   ]
 
   return items
+}
+
+const buildStarMenuItems = (
+  config: IRepositoryListItemContextMenuConfig
+): ReadonlyArray<IMenuItem> => {
+  const { repository, onToggleStarred } = config
+
+  if (!(repository instanceof Repository) || onToggleStarred === undefined) {
+    return []
+  }
+
+  return [
+    {
+      label: config.isStarred ? 'Unstar' : 'Star',
+      action: () => onToggleStarred(repository),
+    },
+  ]
 }
 
 const buildAliasMenuItems = (

@@ -93,9 +93,32 @@ interface IRepositoriesListProps {
 interface IRepositoriesListState {
   readonly newRepositoryMenuExpanded: boolean
   readonly selectedItem: IRepositoryListItem | null
+  readonly collapsedRepositoryIds: ReadonlySet<number>
+  readonly starredRepositoryIds: ReadonlySet<number>
 }
 
 const RowHeight = 29
+
+const CollapsedStorageKey = 'repository-list-collapsed-parents'
+const StarredStorageKey = 'repository-list-starred'
+const NoCollapsedRepositories: ReadonlySet<number> = new Set()
+
+function loadRepositoryIdSet(key: string): ReadonlySet<number> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) ?? '[]')
+    return new Set(
+      Array.isArray(parsed) ? parsed.filter(x => typeof x === 'number') : []
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+function saveRepositoryIdSet(key: string, ids: ReadonlySet<number>) {
+  try {
+    localStorage.setItem(key, JSON.stringify([...ids]))
+  } catch {}
+}
 
 /**
  * Iterate over all groups until a list item is found that matches
@@ -135,7 +158,9 @@ export class RepositoriesList extends React.Component<
       repositories: ReadonlyArray<Repositoryish> | null,
       localRepositoryStateLookup: ReadonlyMap<number, ILocalRepositoryState>,
       recentRepositories: ReadonlyArray<number>,
-      accounts: ReadonlyArray<Account>
+      accounts: ReadonlyArray<Account>,
+      collapsedRepositoryIds: ReadonlySet<number>,
+      starredRepositoryIds: ReadonlySet<number>
     ) =>
       repositories === null
         ? []
@@ -143,7 +168,9 @@ export class RepositoriesList extends React.Component<
             repositories,
             localRepositoryStateLookup,
             recentRepositories,
-            accounts
+            accounts,
+            collapsedRepositoryIds,
+            starredRepositoryIds
           )
   )
 
@@ -164,6 +191,8 @@ export class RepositoriesList extends React.Component<
     this.state = {
       newRepositoryMenuExpanded: false,
       selectedItem: null,
+      collapsedRepositoryIds: loadRepositoryIdSet(CollapsedStorageKey),
+      starredRepositoryIds: loadRepositoryIdSet(StarredStorageKey),
     }
   }
 
@@ -177,8 +206,34 @@ export class RepositoriesList extends React.Component<
         matches={matches}
         aheadBehind={item.aheadBehind}
         changedFilesCount={item.changedFilesCount}
+        depth={item.depth}
+        childCount={item.childCount}
+        collapsed={item.collapsed}
+        onToggleCollapsed={this.onToggleCollapsed}
+        starred={item.starred}
+        onToggleStarred={this.onToggleStarred}
       />
     )
+  }
+
+  private onToggleCollapsed = (repository: Repositoryish) => {
+    const next = new Set(this.state.collapsedRepositoryIds)
+    if (!next.delete(repository.id)) {
+      next.add(repository.id)
+    }
+
+    saveRepositoryIdSet(CollapsedStorageKey, next)
+    this.setState({ collapsedRepositoryIds: next })
+  }
+
+  private onToggleStarred = (repository: Repositoryish) => {
+    const next = new Set(this.state.starredRepositoryIds)
+    if (!next.delete(repository.id)) {
+      next.add(repository.id)
+    }
+
+    saveRepositoryIdSet(StarredStorageKey, next)
+    this.setState({ starredRepositoryIds: next })
   }
 
   private getAheadBehindTooltip = (aheadBehind: IAheadBehind | null) => {
@@ -257,7 +312,7 @@ export class RepositoriesList extends React.Component<
   private getGroupLabel(group: RepositoryListGroup) {
     const { kind } = group
     const qualifier =
-      kind === 'recent' || group.accountLogin === undefined
+      kind === 'recent' || kind === 'starred' || group.accountLogin === undefined
         ? ''
         : ` \u2014 ${
             group.accountLogin === null
@@ -270,6 +325,8 @@ export class RepositoriesList extends React.Component<
       return 'Other' + qualifier
     } else if (kind === 'dotcom') {
       return group.owner.login + qualifier
+    } else if (kind === 'starred') {
+      return 'Starred'
     } else if (kind === 'recent') {
       return 'Recent'
     } else {
@@ -331,6 +388,8 @@ export class RepositoriesList extends React.Component<
         : undefined,
       repository: item.repository,
       shellLabel: this.props.shellLabel,
+      isStarred: this.state.starredRepositoryIds.has(item.repository.id),
+      onToggleStarred: this.onToggleStarred,
     })
 
     showContextualMenu(items)
@@ -347,11 +406,18 @@ export class RepositoriesList extends React.Component<
       this.getGroupLabel(groups[group].identifier)
 
   public render() {
+    const collapsedRepositoryIds =
+      this.props.filterText.length > 0
+        ? NoCollapsedRepositories
+        : this.state.collapsedRepositoryIds
+
     const groups = this.getRepositoryGroups(
       this.props.repositories,
       this.props.localRepositoryStateLookup,
       this.props.recentRepositories,
-      this.props.accounts
+      this.props.accounts,
+      collapsedRepositoryIds,
+      this.state.starredRepositoryIds
     )
 
     // So there's two types of selection at play here. There's the repository
@@ -381,6 +447,8 @@ export class RepositoriesList extends React.Component<
             repositories: this.props.repositories,
             filterText: this.props.filterText,
             accounts: this.props.accounts,
+            collapsedRepositoryIds,
+            starredRepositoryIds: this.state.starredRepositoryIds,
           }}
           onItemContextMenu={this.onItemContextMenu}
           getGroupAriaLabel={this.getGroupAriaLabelGetter(groups)}

@@ -27,6 +27,24 @@ interface IRepositoryListItemProps {
 
   /** Number of uncommitted changes */
   readonly changedFilesCount: number
+
+  /** Nesting level (0 = top level). */
+  readonly depth?: number
+
+  /** Number of nested repositories beneath this one. */
+  readonly childCount?: number
+
+  /** Whether the nested repositories are hidden. */
+  readonly collapsed?: boolean
+
+  /** Called when the user toggles collapse/expand on this repository. */
+  readonly onToggleCollapsed?: (repository: Repositoryish) => void
+
+  /** Whether the user has starred this repository. */
+  readonly starred?: boolean
+
+  /** Called when the user clicks the star button. */
+  readonly onToggleStarred?: (repository: Repositoryish) => void
 }
 
 /** A repository item. */
@@ -54,8 +72,36 @@ export class RepositoryListItem extends React.Component<
       alias: alias !== null,
     })
 
+    const depth = this.props.depth ?? 0
+    const childCount = this.props.childCount ?? 0
+    const collapsed = this.props.collapsed ?? false
+    const starred = this.props.starred ?? false
+
     return (
       <div className="repository-list-item" ref={this.listItemRef}>
+        {depth > 0 && (
+          <span className="nesting-indent" style={{ width: depth * 14 }} />
+        )}
+        {childCount > 0 ? (
+          <button
+            type="button"
+            className="collapse-toggle"
+            tabIndex={-1}
+            aria-expanded={!collapsed}
+            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${childCount} nested ${
+              childCount === 1 ? 'repository' : 'repositories'
+            }`}
+            onMouseDown={this.stopPropagation}
+            onClick={this.onToggleClick}
+          >
+            <Octicon
+              symbol={collapsed ? octicons.chevronRight : octicons.chevronDown}
+            />
+          </button>
+        ) : (
+          <span className="collapse-toggle-spacer" />
+        )}
+
         <Tooltip
           target={this.listItemRef}
           disabled={enableAccessibleListToolTips()}
@@ -76,13 +122,41 @@ export class RepositoryListItem extends React.Component<
           />
         </div>
 
+        {collapsed && <span className="collapsed-count">{childCount}</span>}
+
         {repository instanceof Repository &&
           renderRepoIndicators({
             aheadBehind: this.props.aheadBehind,
             hasChanges: hasChanges,
           })}
+
+        {repository instanceof Repository && (
+          <button
+            type="button"
+            className={classNames('star-toggle', { starred })}
+            tabIndex={-1}
+            aria-pressed={starred}
+            aria-label={starred ? 'Unstar repository' : 'Star repository'}
+            onMouseDown={this.stopPropagation}
+            onClick={this.onStarClick}
+          >
+            <Octicon symbol={starred ? octicons.starFill : octicons.star} />
+          </button>
+        )}
       </div>
     )
+  }
+
+  private stopPropagation = (e: React.MouseEvent) => e.stopPropagation()
+
+  private onToggleClick = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    this.props.onToggleCollapsed?.(this.props.repository)
+  }
+
+  private onStarClick = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    this.props.onToggleStarred?.(this.props.repository)
   }
 
   private renderTooltip() {
@@ -109,7 +183,11 @@ export class RepositoryListItem extends React.Component<
     ) {
       return (
         nextProps.repository.id !== this.props.repository.id ||
-        nextProps.matches !== this.props.matches
+        nextProps.matches !== this.props.matches ||
+        nextProps.depth !== this.props.depth ||
+        nextProps.childCount !== this.props.childCount ||
+        nextProps.collapsed !== this.props.collapsed ||
+        nextProps.starred !== this.props.starred
       )
     } else {
       return true
